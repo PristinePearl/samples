@@ -216,6 +216,8 @@
           <div class="flex items-center gap-2 flex-wrap">
             <label class="text-sm text-slate-500">Date</label>
             <input id="recDate" type="date" class="border border-gray-200 rounded-md px-2 py-1 text-sm" />
+            <label class="text-sm text-slate-500">GRN Date</label>
+            <input id="grnDate" type="date" class="border border-gray-200 rounded-md px-2 py-1 text-sm" title="Goods Receipt Note date - select manually" />
             <button class="px-3 py-2 rounded-md border border-gray-200 text-sm" onclick="fetchRequestDetails()">Fetch</button>
             <button class="px-3 py-2 rounded-md bg-emerald-500 text-white font-bold" onclick="saveReceipt()">Save</button>
 <button id="addReceiptRowBtn" class="px-3 py-2 rounded-md bg-emerald-600 text-white font-bold hidden" onclick="addReceiptRow()">+ Add Item</button>
@@ -1834,6 +1836,7 @@
     const todayISO = localTodayISO();
     document.getElementById('reqDate').value = todayISO;
     document.getElementById('recDate').value = todayISO;
+    document.getElementById('grnDate').value = todayISO;
     document.getElementById('supDate').value = todayISO;
     document.getElementById('srqReqDate').value = todayISO;
     document.getElementById('poDate').value = todayISO;
@@ -2298,6 +2301,8 @@
 
   async function saveReceipt(){
     const date = document.getElementById('recDate').value || '';
+    const grnDate = document.getElementById('grnDate').value || '';
+    if(!grnDate) return alert('Please select the GRN Date.');
     const mode = document.getElementById('receiptMode')?.value || 'fetch';
     const reqId = (mode === 'manual') ? 'MANUAL'
                 : (mode === 'po') ? (document.getElementById('pendingPOs').value || '')
@@ -2343,13 +2348,14 @@
       }
     }
 
-    const payload = { date, reqId, purchasedFrom, remarksOverall, receiptType, rows };
+    const payload = { date, grnDate, reqId, purchasedFrom, remarksOverall, receiptType, rows };
 
     const res = await post('saveReceipt', payload);
     if(res && res.success) {
       const printData = {
         receiptId: ((res.message || '').match(/ID:\s*([A-Za-z0-9-]+)/) || [])[1] || '',
         date: formatDateForPrint(date) || formatDateForPrint(new Date().toISOString()),
+        grnDate: formatDateForPrint(grnDate),
         ref: reqId,
         remarks: remarksOverall,
         rows: rows.map(r => ({ item: r.itemName, batch: r.batchNo, expiry: r.expiry, qty: num(r.recQty), mrp: num(r.mrp), value: num(r.recQty) * num(r.mrp) }))
@@ -2358,6 +2364,7 @@
       document.querySelector('#recTable tbody').innerHTML = '';
       document.getElementById('recPurchasedFrom').value = '';
       document.getElementById('recRemarks').value = '';
+      document.getElementById('grnDate').value = localTodayISO();
       await loadInventory();
       await loadProducts();
       await loadPendingRequests();
@@ -2668,7 +2675,7 @@
         <div><h1>GOODS RECEIPT NOTE</h1></div>
       </div>
       <div class="meta">
-        <div><b>Receipt No:</b> ${esc(d.receiptId || '-')}<br><b>Date:</b> ${esc(d.date || '')}</div>
+        <div><b>Receipt No:</b> ${esc(d.receiptId || '-')}<br><b>Date:</b> ${esc(d.date || '')}${d.grnDate ? `<br><b>GRN Date:</b> ${esc(d.grnDate)}` : ''}</div>
         <div style="text-align:right"><b>Reference:</b> ${esc(receiptRefLabel(d.ref))}${d.remarks ? `<br><b>Remarks:</b> ${esc(d.remarks)}` : ''}</div>
       </div>
       <table>
@@ -2717,7 +2724,7 @@
     r.rows.forEach(x=>{
       const id = String(x.receiptId || '').trim();
       if(!id) return;
-      if(!receiptGroups[id]){ receiptGroups[id] = { receiptId: id, date: x.date, ref: x.reqId, remarks: '', rows: [] }; order.push(id); }
+      if(!receiptGroups[id]){ receiptGroups[id] = { receiptId: id, date: x.date, grnDate: x.grnDate || '', ref: x.reqId, remarks: '', rows: [] }; order.push(id); }
       receiptGroups[id].rows.push({ item: x.item, batch: x.batch, expiry: x.expiry, qty: num(x.qty), mrp: num(x.mrp), value: num(x.total) || num(x.qty) * num(x.mrp) });
     });
     tbody.innerHTML = '';
