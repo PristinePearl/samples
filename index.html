@@ -118,6 +118,10 @@
         </div>
 
         <div class="mt-4 grid grid-cols-1 gap-3">
+          <div class="md:w-1/2">
+            <label class="block text-sm font-semibold mb-1 required-star">Request Type</label>
+            <select id="reqType" class="reqTypeSel border border-gray-200 rounded-md px-2 py-1 w-full"></select>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label class="block text-sm font-semibold mb-1">Request For (Employee) — optional</label>
@@ -184,6 +188,7 @@
                 <tr>
                   <th class="border px-2 py-1">Request ID</th>
                   <th class="border px-2 py-1">Date</th>
+                  <th class="border px-2 py-1">Type</th>
                   <th class="border px-2 py-1">Request For</th>
                   <th class="border px-2 py-1">Team</th>
                   <th class="border px-2 py-1">Items</th>
@@ -241,7 +246,7 @@
           <p class="text-xs text-slate-500 mt-2">Select a PO to load its pending items. Enter Batch &amp; Expiry, adjust Received Qty (partial receipts allowed), then Save. Stock is added to Inventory and any balance stays pending on the PO.</p>
         </div>
 
-        <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+        <div class="mt-4 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
           <div>
             <label class="block text-sm font-semibold mb-1">View Pending Requests</label>
             <select id="pendingRequests" class="border border-gray-200 rounded-md px-2 py-1 w-full" onchange="onPendingRequestSelect()">
@@ -251,7 +256,12 @@
 
           <div>
             <label class="block text-sm font-semibold mb-1">Request ID</label>
-            <input id="recReqId" type="text" placeholder="e.g. REQ12" class="border border-gray-200 rounded-md px-2 py-1 w-full" />
+            <input id="recReqId" type="text" placeholder="e.g. REQ12" class="border border-gray-200 rounded-md px-2 py-1 w-full" oninput="setRecReqType('')" />
+          </div>
+
+          <div>
+            <label class="block text-sm font-semibold mb-1 required-star">Request Type</label>
+            <select id="recReqType" class="reqTypeSel border border-gray-200 rounded-md px-2 py-1 w-full"></select>
           </div>
 
           <div>
@@ -312,6 +322,7 @@
                   <th class="border px-2 py-1">Receipt ID</th>
                   <th class="border px-2 py-1">Date</th>
                   <th class="border px-2 py-1">Reference</th>
+                  <th class="border px-2 py-1">Type</th>
                   <th class="border px-2 py-1">Items</th>
                   <th class="border px-2 py-1 text-right">Value</th>
                   <th class="border px-2 py-1 text-center">Action</th>
@@ -435,6 +446,11 @@
             <span class="text-slate-400 text-sm">🔍</span>
           </button>
           <select id="supTo" class="hidden" onchange="showEmployeeDetails()"></select>
+
+          <div class="mt-3">
+            <label class="block font-semibold text-sm required-star">Request Type</label>
+            <select id="supReqType" class="reqTypeSel border border-gray-200 rounded-md px-2 py-1 w-full max-w-lg"></select>
+          </div>
 
           <div class="mt-3">
             <label class="block font-semibold text-sm">Select Type (inventory)</label>
@@ -1998,6 +2014,24 @@
     if(tab==='receipt'){ loadPendingRequests(); if((document.getElementById('receiptMode')?.value)==='po'){ loadPendingPOs(); } }
   }
 
+  /* REQUEST TYPE (Request, Receipt, Supply) */
+  const REQUEST_TYPES = ['REGULAR SAMPLE','QC SAMPLE','CAMP SAMPLE','CONFERENCE SAMPLE','SPL. REQ FOR DRs'];
+  document.querySelectorAll('select.reqTypeSel').forEach(sel=>{
+    sel.innerHTML = '<option value="">-- Select Request Type --</option>' + REQUEST_TYPES.map(t=>`<option value="${t}">${t}</option>`).join('');
+  });
+  // Receipt: a type taken from the request is locked; blank = user selects
+  function setRecReqType(type){
+    const sel = document.getElementById('recReqType');
+    const wasDerived = sel.disabled;
+    const known = REQUEST_TYPES.includes(type);
+    if(known) sel.value = type;
+    else if(wasDerived) sel.value = '';
+    sel.disabled = known;
+    sel.classList.toggle('bg-slate-100', known);
+    sel.title = known ? 'Taken from the request' : '';
+  }
+  function resetRecReqType(){ setRecReqType(''); document.getElementById('recReqType').value = ''; }
+
   /* REQUEST */
   function addRequestRow(data={}) {
     const tbody = document.querySelector('#reqTable tbody');
@@ -2191,9 +2225,12 @@
     })).filter(r => r.item && r.qty > 0);
 
     if (!rows.length) return alert("Add at least one product");
+    const requestType = document.getElementById("reqType").value;
+    if (!requestType) return alert("Select the Request Type.");
 
     const payload = {
       action: "saveRequest",
+      requestType,
       date,
       empCode,
       empName,
@@ -2221,6 +2258,7 @@
     resetEmployeePickerLabel('reqFor');
     document.getElementById('reqPurpose').value = '';
     document.getElementById('reqRemarks').value = '';
+    document.getElementById('reqType').value = '';
     document.querySelector('#reqTable tbody').innerHTML = '';
     addRequestRow();
     document.getElementById('sendMailBtn').classList.add('hidden');
@@ -2273,8 +2311,10 @@
     if((document.getElementById('receiptMode')?.value) === 'po'){ return loadPoIntoReceipt(); }
     const id = document.getElementById('recReqId').value;
     if(!id) return alert('Enter Request ID');
+    resetRecReqType();
     const r = await post('getRequestDetails',{ reqId: id });
     if(!r || !r.success) return alert('Fetch failed: '+(r.message||''));
+    setRecReqType(r.requestType || '');
     const tb = document.querySelector('#recTable tbody'); tb.innerHTML = '';
     r.rows.forEach(x=>{
       const tr = document.createElement('tr');
@@ -2348,7 +2388,10 @@
       }
     }
 
-    const payload = { date, grnDate, reqId, purchasedFrom, remarksOverall, receiptType, rows };
+    const requestType = document.getElementById('recReqType').value;
+    if(!requestType) return alert('Select the Request Type.');
+
+    const payload = { date, grnDate, reqId, requestType, purchasedFrom, remarksOverall, receiptType, rows };
 
     const res = await post('saveReceipt', payload);
     if(res && res.success) {
@@ -2357,6 +2400,7 @@
         date: formatDateForPrint(date) || formatDateForPrint(new Date().toISOString()),
         grnDate: formatDateForPrint(grnDate),
         ref: reqId,
+        requestType,
         remarks: remarksOverall,
         rows: rows.map(r => ({ item: r.itemName, batch: r.batchNo, expiry: r.expiry, qty: num(r.recQty), mrp: num(r.mrp), value: num(r.recQty) * num(r.mrp) }))
       };
@@ -2364,6 +2408,7 @@
       document.querySelector('#recTable tbody').innerHTML = '';
       document.getElementById('recPurchasedFrom').value = '';
       document.getElementById('recRemarks').value = '';
+      resetRecReqType();
       document.getElementById('grnDate').value = localTodayISO();
       await loadInventory();
       await loadProducts();
@@ -2413,18 +2458,18 @@
 
   async function loadSavedRequestList(){
     const tbody = document.querySelector('#requestListTable tbody');
-    tbody.innerHTML = `<tr><td colspan="8" class="text-center p-2 text-slate-500">Loading...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="text-center p-2 text-slate-500">Loading...</td></tr>`;
     document.getElementById('requestSearch').value = '';
     document.getElementById('requestStatusFilter').value = '';
     document.getElementById('requestSummary').textContent = '';
 
     const [rq, rc] = await Promise.all([ post('getRequestReport', {}), post('getReceiptReport', {}) ]);
     if(!rq || !rq.success){
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center p-2 text-red-600">${escapeHtml((rq && rq.message) || 'Could not load requests')}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="text-center p-2 text-red-600">${escapeHtml((rq && rq.message) || 'Could not load requests')}</td></tr>`;
       return;
     }
     if(!(rq.rows || []).length){
-      tbody.innerHTML = `<tr><td colspan="8" class="text-center p-2 text-slate-500">No saved requests</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="text-center p-2 text-slate-500">No saved requests</td></tr>`;
       return;
     }
 
@@ -2448,7 +2493,7 @@
       const id = String(x.reqId || '').trim();
       if(!id) return;
       if(!requestGroups[id]){
-        requestGroups[id] = { reqId: id, date: x.date, requestFor: x.requestFor, team: x.team, purpose: x.purpose, remarks: x.remarksOverall, rows: [] };
+        requestGroups[id] = { reqId: id, date: x.date, requestType: x.requestType || '', requestFor: x.requestFor, team: x.team, purpose: x.purpose, remarks: x.remarksOverall, rows: [] };
         order.push(id);
       }
       requestGroups[id].rows.push({ item: x.item, qty: num(x.qty), mrp: num(x.mrp), total: num(x.total) || num(x.qty) * num(x.mrp), remarks: x.remarks });
@@ -2468,10 +2513,11 @@
       const tr = document.createElement('tr');
       tr.dataset.id = id;
       tr.dataset.status = g.status;
-      tr.dataset.search = [id, g.date, g.requestFor, g.team, g.purpose, g.rows.map(x=>x.item).join(' ')].join(' ').toLowerCase();
+      tr.dataset.search = [id, g.date, g.requestType, g.requestFor, g.team, g.purpose, g.rows.map(x=>x.item).join(' ')].join(' ').toLowerCase();
       tr.innerHTML = `
         <td class="border px-2 py-1">${escapeHtml(id)}</td>
         <td class="border px-2 py-1">${escapeHtml(g.date)}</td>
+        <td class="border px-2 py-1">${escapeHtml(g.requestType)}</td>
         <td class="border px-2 py-1">${escapeHtml(g.requestFor)}</td>
         <td class="border px-2 py-1">${escapeHtml(g.team)}</td>
         <td class="border px-2 py-1">${g.rows.length}</td>
@@ -2557,7 +2603,7 @@
         </div>
       </div>
       <div class="meta">
-        <div><b>Request ID:</b> ${esc(g.reqId)}<br><b>Date:</b> ${esc(g.date || '')}<br><b>Request For:</b> ${esc(g.requestFor || '-')}<br><b>Team:</b> ${esc(g.team || '-')}</div>
+        <div><b>Request ID:</b> ${esc(g.reqId)}<br><b>Date:</b> ${esc(g.date || '')}<br><b>Request Type:</b> ${esc(g.requestType || '-')}<br><b>Request For:</b> ${esc(g.requestFor || '-')}<br><b>Team:</b> ${esc(g.team || '-')}</div>
         <div style="text-align:right">${g.purpose ? `<b>Purpose:</b> ${esc(g.purpose)}<br>` : ''}${g.remarks ? `<b>Remarks:</b> ${esc(g.remarks)}` : ''}</div>
       </div>
       <table>
@@ -2586,7 +2632,7 @@
     const st = document.getElementById('requestStatusFilter').value;
     const total = rows.reduce((a,g)=> a + num(g.value), 0);
     const body = rows.map((g,i)=>`<tr>
-      <td style="text-align:center">${i+1}</td><td>${esc(g.reqId)}</td><td>${esc(g.date)}</td><td>${esc(g.requestFor)}</td><td>${esc(g.team)}</td>
+      <td style="text-align:center">${i+1}</td><td>${esc(g.reqId)}</td><td>${esc(g.date)}</td><td>${esc(g.requestType)}</td><td>${esc(g.requestFor)}</td><td>${esc(g.team)}</td>
       <td style="text-align:center">${g.rows.length}</td><td style="text-align:right">${to2(g.value)}</td>
       <td style="text-align:center;font-weight:bold;color:${g.status==='Closed'?'#047857':(g.status==='Open'?'#b45309':'#64748b')}">${g.status.toUpperCase()}</td>
       <td>${g.status==='Closed' ? esc(g.receivedOn || '') : ''}</td></tr>`).join('');
@@ -2603,9 +2649,9 @@
       <h2>PRISTINE PEARL PHARMA PVT LTD — Sample Requests</h2>
       <div class="sm">Filter: ${st ? esc(st) : 'All'} | ${rows.length} request(s) | Printed: ${esc(formatDateForPrint(new Date().toISOString()))}</div>
       <table>
-        <thead><tr><th>#</th><th>Request ID</th><th>Date</th><th>Request For</th><th>Team</th><th style="text-align:center">Items</th><th style="text-align:right">Value</th><th style="text-align:center">Status</th><th>Received On</th></tr></thead>
+        <thead><tr><th>#</th><th>Request ID</th><th>Date</th><th>Type</th><th>Request For</th><th>Team</th><th style="text-align:center">Items</th><th style="text-align:right">Value</th><th style="text-align:center">Status</th><th>Received On</th></tr></thead>
         <tbody>${body}</tbody>
-        <tfoot><tr><td colspan="6" style="text-align:right">Total</td><td style="text-align:right">₹${to2(total)}</td><td colspan="2"></td></tr></tfoot>
+        <tfoot><tr><td colspan="7" style="text-align:right">Total</td><td style="text-align:right">₹${to2(total)}</td><td colspan="2"></td></tr></tfoot>
       </table></body></html>`);
   }
 
@@ -2675,7 +2721,7 @@
         <div><h1>GOODS RECEIPT NOTE</h1></div>
       </div>
       <div class="meta">
-        <div><b>Receipt No:</b> ${esc(d.receiptId || '-')}<br><b>Date:</b> ${esc(d.date || '')}${d.grnDate ? `<br><b>GRN Date:</b> ${esc(d.grnDate)}` : ''}</div>
+        <div><b>Receipt No:</b> ${esc(d.receiptId || '-')}<br><b>Date:</b> ${esc(d.date || '')}${d.requestType ? `<br><b>Request Type:</b> ${esc(d.requestType)}` : ''}${d.grnDate ? `<br><b>GRN Date:</b> ${esc(d.grnDate)}` : ''}</div>
         <div style="text-align:right"><b>Reference:</b> ${esc(receiptRefLabel(d.ref))}${d.remarks ? `<br><b>Remarks:</b> ${esc(d.remarks)}` : ''}</div>
       </div>
       <table>
@@ -2712,11 +2758,11 @@
 
   async function loadSavedReceiptList(){
     const tbody = document.querySelector('#receiptListTable tbody');
-    tbody.innerHTML = `<tr><td colspan="6" class="text-center p-2 text-slate-500">Loading...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="text-center p-2 text-slate-500">Loading...</td></tr>`;
     document.getElementById('receiptSearch').value = '';
     const r = await post('getReceiptReport', {});
     if(!r || !r.success || !(r.rows || []).length){
-      tbody.innerHTML = `<tr><td colspan="6" class="text-center p-2 text-slate-500">${r && r.success ? 'No saved receipts' : escapeHtml((r && r.message) || 'Could not load receipts')}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center p-2 text-slate-500">${r && r.success ? 'No saved receipts' : escapeHtml((r && r.message) || 'Could not load receipts')}</td></tr>`;
       return;
     }
     receiptGroups = {};
@@ -2724,7 +2770,7 @@
     r.rows.forEach(x=>{
       const id = String(x.receiptId || '').trim();
       if(!id) return;
-      if(!receiptGroups[id]){ receiptGroups[id] = { receiptId: id, date: x.date, grnDate: x.grnDate || '', ref: x.reqId, remarks: '', rows: [] }; order.push(id); }
+      if(!receiptGroups[id]){ receiptGroups[id] = { receiptId: id, date: x.date, grnDate: x.grnDate || '', ref: x.reqId, requestType: x.requestType || '', remarks: '', rows: [] }; order.push(id); }
       receiptGroups[id].rows.push({ item: x.item, batch: x.batch, expiry: x.expiry, qty: num(x.qty), mrp: num(x.mrp), value: num(x.total) || num(x.qty) * num(x.mrp) });
     });
     tbody.innerHTML = '';
@@ -2732,11 +2778,12 @@
       const g = receiptGroups[id];
       const val = g.rows.reduce((a,b)=> a + num(b.value), 0);
       const tr = document.createElement('tr');
-      tr.dataset.search = (id + ' ' + g.date + ' ' + g.ref + ' ' + g.rows.map(x=>x.item).join(' ')).toLowerCase();
+      tr.dataset.search = (id + ' ' + g.date + ' ' + g.ref + ' ' + g.requestType + ' ' + g.rows.map(x=>x.item).join(' ')).toLowerCase();
       tr.innerHTML = `
         <td class="border px-2 py-1">${escapeHtml(id)}</td>
         <td class="border px-2 py-1">${escapeHtml(g.date)}</td>
         <td class="border px-2 py-1">${escapeHtml(receiptRefLabel(g.ref))}</td>
+        <td class="border px-2 py-1">${escapeHtml(g.requestType)}</td>
         <td class="border px-2 py-1">${g.rows.length}</td>
         <td class="border px-2 py-1 text-right">${to2(val)}</td>
         <td class="border px-2 py-1 text-center"><button class="bg-emerald-600 text-white px-2 py-1 rounded-md text-sm" onclick="printSavedReceipt('${escapeHtml(id)}')">Print</button></td>`;
@@ -2977,12 +3024,16 @@
     const short = Object.values(need).filter(n => n.want > n.have);
     if(short.length) return alert('Not enough stock:\n' + short.map(n => `${n.name} (batch ${n.batch}): available ${n.have}, requested ${n.want}`).join('\n'));
 
+    const requestType = document.getElementById('supReqType').value;
+    if(!requestType) return alert('Select the Request Type.');
+
     const reqId = document.getElementById('supReqId').value || '';
-    const res = await post('saveSupply',{ date, supTo: emp, rows, reqId, boxes });
+    const res = await post('saveSupply',{ date, supTo: emp, rows, reqId, boxes, requestType });
     if(res && res.success){
       alert(res.message || 'Saved');
       document.querySelector('#supTable tbody').innerHTML = '';
       document.getElementById('supBoxes').value = '';
+      document.getElementById('supReqType').value = '';
       clearSupplyReq(true);
     } else {
       alert('Save failed: '+((res && res.message)||'')); // rows are kept so nothing needs re-entering
@@ -5900,6 +5951,7 @@ async function pmAddMissing(){
     const recTableBody = document.querySelector('#recTable tbody');
 
     recTableBody.innerHTML = '';
+    resetRecReqType();
     ['pendingRequests', 'recReqId'].forEach(id => document.getElementById(id).disabled = (mode !== 'fetch'));
     addBtn.classList.toggle('hidden', mode !== 'manual');
     document.getElementById('poReceiptBox').classList.toggle('hidden', mode !== 'po');
@@ -6324,6 +6376,7 @@ async function pmAddMissing(){
       'ITEM / BATCH / EXPIRY must match the "Product List (reference)" sheet (current stock). EXPIRY format: MM-YYYY.',
       'BATCH may be left blank only if the item has a single batch in stock.',
       'EMP ID must match the "Employee List (reference)" sheet.',
+      'Select the Request Type on the Supply tab before uploading; it applies to every entry in the file.',
       'Supply date = the Date field on the Supply tab. If any row has an error, nothing is saved and the errors are listed.'
     ]), 'Read Me');
 
@@ -6405,6 +6458,8 @@ async function pmAddMissing(){
     input.value = '';
     if(!file) return;
     if(typeof XLSX === 'undefined') return alert('Excel library could not load. Check your internet connection and try again.');
+    const requestType = document.getElementById('supReqType').value;
+    if(!requestType) return alert('Select the Request Type first, then upload the file.');
     try{
       if(!employees.length) await loadEmployees();
       await loadInventory();   // fresh stock before validating
@@ -6417,18 +6472,19 @@ async function pmAddMissing(){
 
       const date = document.getElementById('supDate').value || '';
       const list = plan.groups.slice(0,12).map(g => `${g.code} - ${g.name}: ${g.rows.length} item(s)`).join('\n') + (plan.groups.length > 12 ? `\n...and ${plan.groups.length-12} more` : '');
-      if(!confirm(`Save ${plan.groups.length} supply entr${plan.groups.length === 1 ? 'y' : 'ies'} (${plan.rowCount} item rows)${date ? ' dated ' + date : ''}?\n\n${list}`)) return;
+      if(!confirm(`Save ${plan.groups.length} supply entr${plan.groups.length === 1 ? 'y' : 'ies'} (${plan.rowCount} item rows)${date ? ' dated ' + date : ''} as ${requestType}?\n\n${list}`)) return;
 
       const results = [];
       // one supply per employee, strictly one after another (promise chain, no loop around the awaits)
       await plan.groups.reduce((chain, g) => chain.then(async () => {
         const rows = g.rows.map(x => ({ item: x.inv.Product, batchNo: x.inv.Batch || '', expiry: x.inv.Expiry || '', qty: x.qty, mrp: x.inv.MRP || 0, total: to2(x.qty * num(x.inv.MRP)), remarks: x.remarks || '' }));
         let res;
-        try{ res = await post('saveSupply', { date, supTo: g.code, rows, boxes: g.boxes }); }
+        try{ res = await post('saveSupply', { date, supTo: g.code, rows, boxes: g.boxes, requestType }); }
         catch(e){ res = { success: false, message: String(e && e.message || e) }; }
         results.push({ g, res });
       }), Promise.resolve());
       await loadInventory();
+      document.getElementById('supReqType').value = '';
 
       const ok = results.filter(x => x.res && x.res.success), bad = results.filter(x => !(x.res && x.res.success));
       let msg = `${ok.length} of ${results.length} supply entr${results.length === 1 ? 'y' : 'ies'} saved.`;
