@@ -886,7 +886,7 @@
             <button class="px-3 py-2 rounded-md bg-emerald-600 text-white font-bold" onclick="addExrItem()">+ Add</button>
             <button class="px-3 py-2 rounded-md bg-red-600 text-white font-bold" onclick="exrAutoSelect()">⚡ Auto Select Expired</button>
             <button class="px-3 py-2 rounded-md border border-gray-200 text-sm font-semibold" onclick="exrClear()">Clear</button>
-            <label class="text-sm ml-2"><input id="exrIncCurrent" type="checkbox" onchange="exrIncChanged()" /> Include stock expiring this month</label>
+            <span class="text-xs text-slate-500 ml-2">Stock expiring this month counts as expired.</span><input id="exrIncCurrent" type="checkbox" checked class="hidden" />
             <span id="exrSummary" class="text-slate-500 text-xs"></span>
           </div>
           <div class="mt-3 overflow-auto max-h-[55vh] rounded-lg border border-gray-100">
@@ -2970,7 +2970,7 @@
     btn.addEventListener('click', ()=>{
       const type = document.getElementById('sType').value;
       const list = inventory
-        .filter(r => Number(r.Qty) > 0 && (type ? r.Type === type : true) && (r.Product||'').toString().trim())
+        .filter(r => Number(r.Qty) > 0 && (type ? r.Type === type : true) && (r.Product||'').toString().trim() && !isExpiredStock(r))
         .sort((a,b)=>a.Product.localeCompare(b.Product));
       const items = list.map(r => ({
         label: escapeHtml(r.Product),
@@ -3010,6 +3010,10 @@
     if(!rows.length) return alert('No rows');
     const boxes = Math.floor(num(document.getElementById('supBoxes').value));
     if(!(boxes > 0)) return alert('Enter No. of Boxes (1 or more).');
+
+    // Expired batches (expiry month = current month or earlier) can never be supplied
+    const expiredRows = rows.filter(r => isExpiredStock({ Expiry: r.expiry }));
+    if(expiredRows.length) return alert('Expired stock cannot be supplied. Remove these rows:\n' + expiredRows.map(r => `${r.item} (batch ${r.batchNo || '-'}, exp ${r.expiry})`).join('\n'));
 
     // Stock check: total requested per item+batch+expiry must not exceed what is in stock
     const need = {};
@@ -3121,7 +3125,7 @@
   });
 
   function hoStockList(){
-    return inventory.filter(r => num(r.Qty) > 0 && (r.Product||'').toString().trim())
+    return inventory.filter(r => num(r.Qty) > 0 && (r.Product||'').toString().trim() && !isExpiredStock(r))
       .sort((a,b)=> String(a.Product).localeCompare(String(b.Product)));
   }
   function hoMode(){ return document.getElementById('hoMode').value; }
@@ -3247,6 +3251,8 @@
     });
     if(err) return alert(err);
     if(!rows.length) return alert('Add at least one item with quantity.');
+    const hoExpired = rows.filter(r => isExpiredStock({ Expiry: r.expiry }));
+    if(hoExpired.length) return alert('Expired stock cannot be supplied. Remove these rows:\n' + hoExpired.map(r => `${r.item} (batch ${r.batchNo || '-'}, exp ${r.expiry})`).join('\n'));
     const short = Object.values(need).filter(n => n.want > n.have);
     if(short.length) return alert('Not enough stock:\n' + short.map(n => `${n.name} (batch ${n.batch}): available ${n.have}, requested ${n.want}`).join('\n'));
 
@@ -4097,15 +4103,15 @@ ${d.remarks ? '<br><b>Remarks:</b> ' + esc(d.remarks) : ''}</div>
     const notes = [];
     q.items.forEach(it => {
       const nm = String(it.item).trim().toLowerCase();
-      const batches = inventory
-        .filter(r => String(r.Product||'').trim().toLowerCase() === nm && num(r.Qty) > 0)
+      const allB = inventory.filter(r => String(r.Product||'').trim().toLowerCase() === nm && num(r.Qty) > 0);
+      const batches = allB.filter(r => !isExpiredStock(r))
         .sort((a,b)=> String(buParseExpiry(a.Expiry)||'9999').localeCompare(String(buParseExpiry(b.Expiry)||'9999')));
       let left = num(it.qty);
       if(!batches.length){
-        notes.push(`${it.item}: no stock`);
+        notes.push(`${it.item}: ${allB.length ? 'only expired stock' : 'no stock'}`);
         addSupplyRow();
         const tr = tb.lastElementChild;
-        tr.querySelector('.s-rem').value = `Required: ${it.item} × ${it.qty} (no stock)`;
+        tr.querySelector('.s-rem').value = `Required: ${it.item} × ${it.qty} (${allB.length ? 'only expired stock' : 'no stock'})`;
         return;
       }
       batches.forEach(b => {
@@ -4138,13 +4144,14 @@ ${d.remarks ? '<br><b>Remarks:</b> ' + esc(d.remarks) : ''}</div>
 
   function exrCurrentYM(){ const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; }
 
-  // expired = expiry month is before the current month (stock is valid through the last day of its expiry month)
-  function exrIsExpired(r, includeCurrent){
+  // expired = expiry month is the current month or earlier (the current month counts as expired)
+  function exrIsExpired(r){
     const ym = buParseExpiry(r.Expiry);
     if(!ym) return false;
-    const cur = exrCurrentYM();
-    return includeCurrent ? ym <= cur : ym < cur;
+    return ym <= exrCurrentYM();
   }
+  // stock row ({Expiry: ...}) that must not be supplied / sold
+  function isExpiredStock(r){ return !!r && exrIsExpired(r); }
 
   function openExpiryRemoval(){
     const dt = document.getElementById('exrDate');
@@ -5292,7 +5299,7 @@ async function pmAddMissing(){
 
   function liveResetLimit(){ liveLimit = LIVE_PAGE; }
 
-  // YYYY-MM (valid through the last day of its month) -> status code
+  // YYYY-MM -> status code (the current month counts as expired)
   function liveStatusOf(expiry){
     const ym = buParseExpiry(expiry);
     if(!ym) return 'na';
@@ -5300,7 +5307,7 @@ async function pmAddMissing(){
     const idx = Number(ym.slice(0,4)) * 12 + Number(ym.slice(5,7));
     const cur = d.getFullYear() * 12 + (d.getMonth() + 1);
     const diff = idx - cur;
-    if(diff < 0) return 'exp';
+    if(diff <= 0) return 'exp';
     if(diff <= 3) return 'm3';
     if(diff <= 6) return 'm6';
     return 'ok';
@@ -6429,6 +6436,7 @@ async function pmAddMissing(){
       if(cand.length > 1){ errors.push(`Row ${line}: "${item}" has ${cand.length} batches in stock - give BATCH (and EXPIRY)`); continue; }
 
       const inv = cand[0];
+      if(isExpiredStock(inv)){ errors.push(`Row ${line}: "${item}" batch ${inv.Batch || '-'} is expired (${inv.Expiry}) and cannot be supplied`); continue; }
       const ik = [inv.Product, inv.Batch, inv.Expiry].map(v => normKey(v)).join('|');
       if(!need.has(ik)) need.set(ik, { inv, want: 0 });
       need.get(ik).want += qty;
